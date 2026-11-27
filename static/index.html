@@ -1,0 +1,62 @@
+<!DOCTYPE html>
+<html lang="ru"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>ГИС-ассистент: Якутск</title>
+<link rel="stylesheet" href="https://unpkg.com/leaflet@1.9.4/dist/leaflet.css">
+<script src="https://unpkg.com/leaflet@1.9.4/dist/leaflet.js"></script>
+<style>
+body{margin:0;font-family:system-ui,sans-serif;display:flex;height:100vh}
+#map{flex:1}
+#side{width:340px;padding:12px;overflow:auto;border-left:1px solid #ccc;box-sizing:border-box}
+textarea{width:100%;height:70px;box-sizing:border-box}
+button{margin-top:6px;padding:6px 12px}
+#answer{margin-top:10px;padding:8px;background:#f3f6fa;border-radius:6px;white-space:pre-wrap}
+#answer.err{background:#fde8e8;color:#a00}
+.pin{width:22px;height:22px;border-radius:50%;border:2px solid #fff;box-shadow:0 0 3px #000;text-align:center;font-size:12px;line-height:18px}
+.pin.hl{box-shadow:0 0 0 4px gold,0 0 6px #000}
+label{display:block}
+@media(max-width:700px){body{flex-direction:column}#side{width:100%;border:0}}
+</style></head><body>
+<div id="map"></div>
+<div id="side">
+<h3>Якутск: инфраструктура</h3>
+<div id="filters"></div>
+<p id="sel">Выбранный объект: —</p>
+<textarea id="q" placeholder="Например: сколько школ в радиусе 1 км от выбранной остановки?"></textarea>
+<button id="send">Спросить ИИ</button>
+<div id="answer" hidden></div>
+</div>
+<script>
+const TYPES={school:{c:"#2b7de9",t:"Школы",i:"🎓"},clinic:{c:"#e03b3b",t:"Поликлиники",i:"✚"},
+ stop:{c:"#f0a020",t:"Остановки",i:"🚌"},park:{c:"#2fa05a",t:"Парки",i:"🌳"}};
+const map=L.map("map").setView([62.0355,129.7200],13);
+L.tileLayer("https://tile.openstreetmap.org/{z}/{x}/{y}.png",{attribution:"© OpenStreetMap"}).addTo(map);
+let objs=[],markers={},selected=null;
+const icon=(o,hl)=>L.divIcon({className:"",iconSize:[22,22],
+ html:`<div class="pin${hl?" hl":""}" style="background:${TYPES[o.type].c}">${TYPES[o.type].i}</div>`});
+fetch("/data.json").then(r=>r.json()).then(d=>{objs=d;
+ d.forEach(o=>{const m=L.marker([o.lat,o.lng],{icon:icon(o)}).addTo(map)
+  .bindPopup(`<b>${o.name}</b><br>Тип: ${TYPES[o.type].t}<br>Адрес: ${o.address}<br>${o.description}`);
+  m.on("click",()=>{selected=o;document.getElementById("sel").textContent="Выбранный объект: "+o.name});
+  markers[o.id]=m;});
+ const f=document.getElementById("filters");
+ Object.entries(TYPES).forEach(([k,v])=>{const l=document.createElement("label");
+  l.innerHTML=`<input type="checkbox" checked data-t="${k}"> ${v.i} ${v.t}`;f.appendChild(l);
+  l.firstChild.onchange=e=>objs.filter(o=>o.type===k).forEach(o=>
+   e.target.checked?markers[o.id].addTo(map):map.removeLayer(markers[o.id]));});});
+const ans=document.getElementById("answer");
+document.getElementById("send").onclick=async()=>{
+ const question=document.getElementById("q").value.trim();
+ ans.hidden=false;ans.className="";
+ if(!question){ans.className="err";ans.textContent="Введите вопрос.";return}
+ ans.textContent="Думаю…";
+ try{
+  const r=await fetch("/api/ask",{method:"POST",headers:{"Content-Type":"application/json"},
+   body:JSON.stringify({question,context:objs,selectedObject:selected})});
+  const j=await r.json();
+  if(!r.ok){ans.className="err";ans.textContent=j.error||"Ошибка";return}
+  ans.textContent=j.answer;
+  objs.forEach(o=>markers[o.id].setIcon(icon(o,j.highlight.includes(o.id))));
+ }catch(e){ans.className="err";ans.textContent="Нет связи с сервером."}
+};
+</script></body></html>
